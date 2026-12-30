@@ -2,9 +2,7 @@ import { useEffect, useRef, useState, type ReactNode, type CSSProperties } from 
 import {
   ChevronDown,
   Check,
-  SlidersHorizontal,
   RotateCcw,
-  PanelRightClose,
   ChartPie,
   Gauge,
   ArrowUpRight,
@@ -26,7 +24,7 @@ import {
   type Run,
   type Reading,
 } from './run'
-import { equipment, tags, type Tag, duty } from './units'
+import { equipment, type Tag, duty } from './units'
 
 export function Menu({
   label,
@@ -176,7 +174,7 @@ export function Products({ data, us, streams }: { data: Result; us: boolean; str
     </section>
   )
 }
-function Details({ data, id, us }: { data: Result; id: Tag; us: boolean }) {
+export function Details({ data, id, us }: { data: Result; id: Tag; us: boolean }) {
   const s = data.streams[equipment[id].stream]
   const pairs: Record<string, string> = {
     'Reference stream': s.tag,
@@ -234,105 +232,47 @@ function Details({ data, id, us }: { data: Result; id: Tag; us: boolean }) {
   )
 }
 
-export function Inspector({
-  r,
-  id,
-  select,
-  hide,
-  us,
-  streams,
-}: {
-  r: Run
-  id: Tag
-  select: (v: Tag) => void
-  hide: () => void
-  us: boolean
-  streams: () => void
-}) {
-  const [details, set] = useState(false)
+export function LiveControls({ r, id, us, streams }: { r: Run; id: Tag; us: boolean; streams: () => void }) {
   const name = Object.keys(presets).find((p) => keys.every((k) => presets[p][k] === r.target[k])) ?? 'Custom'
   const item = equipment[id]
   return (
-    <aside>
-      <div className="row panel-heading">
-        <h3>
-          <SlidersHorizontal />
-          Unit inspector
-        </h3>
-        <button className="icon" title="Hide inspector" aria-label="Hide inspector" onClick={hide}>
-          <PanelRightClose size={18} />
-        </button>
+    <>
+      <div className="settings">
+        <div className="row preset-label">
+          Operating preset
+          <button
+            title="Reset setpoints"
+            aria-label="Reset setpoints"
+            onClick={() => r.setTarget({ ...baseline })}
+            className="icon"
+          >
+            <RotateCcw size={15} />
+          </button>
+        </div>
+        <Menu
+          label="Operating preset"
+          cls="preset"
+          items={Object.fromEntries(Object.keys(presets).map((n) => [n, n]))}
+          value={name}
+          action={(k) => r.setTarget({ ...presets[k] })}
+        >
+          <Gauge size={17} />
+          {name}
+        </Menu>
+        {item.keys.map((k) => (
+          <Slider
+            id={k}
+            key={k}
+            s={r.target}
+            us={us}
+            change={(val) => r.setTarget({ ...r.target, [k]: val })}
+          />
+        ))}
+        {id !== 'C-101' && <p>{item.info}</p>}
+        {r.paused && <p>Paused. Resume to apply setpoints.</p>}
       </div>
-      <Menu
-        label="Select equipment"
-        cls="select-unit"
-        value={id}
-        items={Object.fromEntries(
-          tags.map((t) => [
-            t,
-            <>
-              <b>{t}</b>
-              {equipment[t].name}
-            </>,
-          ]),
-        )}
-        action={(k) => select(k as Tag)}
-      >
-        <strong>{item.name}</strong>
-        <b>{id}</b>
-      </Menu>
-      <div className="panel-tabs">
-        <button className={!details ? 'on' : ''} onClick={() => set(false)}>
-          Controls
-        </button>
-        <button className={details ? 'on' : ''} onClick={() => set(true)}>
-          Details
-        </button>
-      </div>
-      <div className="scroll" key={id + String(details)}>
-        {details ? (
-          <Details data={r.data} us={us} id={id} />
-        ) : (
-          <>
-            <div className="settings">
-              <div className="row preset-label">
-                Operating preset
-                <button
-                  title="Reset setpoints"
-                  aria-label="Reset setpoints"
-                  onClick={() => r.setTarget({ ...baseline })}
-                  className="icon"
-                >
-                  <RotateCcw size={15} />
-                </button>
-              </div>
-              <Menu
-                label="Operating preset"
-                cls="preset"
-                items={Object.fromEntries(Object.keys(presets).map((n) => [n, n]))}
-                value={name}
-                action={(k) => r.setTarget({ ...presets[k] })}
-              >
-                <Gauge size={17} />
-                {name}
-              </Menu>
-              {item.keys.map((k) => (
-                <Slider
-                  id={k}
-                  key={k}
-                  s={r.target}
-                  us={us}
-                  change={(val) => r.setTarget({ ...r.target, [k]: val })}
-                />
-              ))}
-              {id !== 'C-101' && <p>{item.info}</p>}
-              {r.paused && <p>Paused. Resume to apply setpoints.</p>}
-            </div>
-            <Products data={r.data} us={us} streams={streams} />
-          </>
-        )}
-      </div>
-    </aside>
+      <Products data={r.data} us={us} streams={streams} />
+    </>
   )
 }
 export const metrics = [

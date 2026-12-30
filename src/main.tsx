@@ -1,6 +1,13 @@
-import { useEffect, useRef, useState, lazy, Suspense } from 'react'
+import { useEffect, useMemo, useRef, useState, lazy, Suspense } from 'react'
 import { createRoot } from 'react-dom/client'
 import {
+  FolderOpen,
+  ChevronDown,
+  Boxes,
+  Undo2,
+  Redo2,
+  Calculator,
+  FileDown,
   Box,
   BrainCircuit,
   Download,
@@ -28,17 +35,27 @@ import {
   SlidersHorizontal,
 } from 'lucide-react'
 import { type Tag } from './units'
-import { Menu, Inspector, KPIs } from './controls'
+import { Menu, KPIs } from './controls'
 import { Diagram } from './scene/Diagram'
 import { type Layer } from './scene/factory'
-import { useRun, exportData, clock, type Run } from './run'
+import { useRun, saveFile, exportData, clock, type Run } from './run'
 import { engines } from './model/ml'
 import { Analysis } from './Analysis'
+import { useProjects, type Database } from './studio/storage'
+import { type Project, openLoop, removeUnit, appendUnit, labelLive } from './studio/projects'
+import { type Unit, type Kind } from './studio/catalog'
+import { runNetwork, liveResults } from './studio/solver'
+import { Inspector, DesignStats, NetworkTable, exportNetwork } from './studio/Panel'
+import { Modal, Projects, Library, EditUnit, downloadProject } from './studio/Dialogs'
+import { keys } from './model/plant'
 import './style.css'
+import './studio/studio.css'
+const Workshop = lazy(() => import('./scene/Workshop').then((m) => ({ default: m.Workshop })))
+const Explode = lazy(() => import('./scene/Workshop').then((m) => ({ default: m.Explode })))
 
 const Plant = lazy(() => import('./scene/Plant'))
 const views = { Simulator: Box, Streams: ArrowRightLeft, Trends: ChartSpline, 'ML Lab': BrainCircuit }
-type View = keyof typeof views
+type View = keyof typeof views | 'Calculations'
 const layers: Layer[] = ['Standard', 'Temperature', 'Pressure', 'Flow rate']
 
 function Playback({ r }: { r: Run }) {
@@ -90,12 +107,14 @@ function Axis() {
   )
 }
 function Preferences({
+  live,
   r,
   us,
   change,
   close,
   help,
 }: {
+  live: boolean
   r: Run
   us: boolean
   change: (b: boolean) => void
@@ -147,6 +166,29 @@ function Preferences({
         {help ? (
           <div className="help">
             <h3>
+              <FolderOpen />
+              Projects and drawings
+            </h3>
+            <p>
+              Use the project menu to create, duplicate or import a case. Add units to the flowsheet, then
+              select a green outlet and a blue inlet. Drag a symbol to move it or double-click to zoom in.
+              Select a line to inspect or disconnect it.
+            </p>
+            <p>
+              Editing the live CDU topology creates an open-loop steady-state copy with specified stage
+              temperatures. The original stays saved. P&amp;ID instruments and line classes are illustrative
+              and require engineering review.
+            </p>
+            <h3>
+              <Boxes />
+              Inspect equipment
+            </h3>
+            <p>
+              Choose Edit data to change tags, service descriptions and notes. In an editable project, choose
+              a dataset or type controls directly. Customize the assay at a feed tank. Open Calculations to
+              follow the balance or Explode to inspect a unit’s components.
+            </p>
+            <h3>
               <Box />
               Explore the plant
             </h3>
@@ -192,37 +234,50 @@ function Preferences({
               </button>
             </div>
             <p>Advanced stream properties and file exports keep their labeled engineering units.</p>
-            <h3>Calculation engine</h3>
-            <Menu
-              label="Calculation engine"
-              cls="preset"
-              value={r.solver}
-              action={(v) => r.choose(v as Run['solver'])}
-              items={{ physics: 'First principles', ...engines }}
-            >
-              {r.solver === 'physics' ? 'First principles' : engines[r.solver]}
-            </Menu>
-            <h3>Optional WebSocket service</h3>
-            <p>
-              The local solver works offline after loading. Enter a trusted service URL to send setpoints and
-              receive live results.
-            </p>
-            <input
-              type="url"
-              placeholder="ws://localhost:8000/ws"
-              value={url}
-              onChange={(e) => set(e.target.value)}
-            />
-            {error && <p className="error">{error}</p>}
+            {live ? (
+              <>
+                <h3>Calculation engine</h3>
+                <Menu
+                  label="Calculation engine"
+                  cls="preset"
+                  value={r.solver}
+                  action={(v) => r.choose(v as Run['solver'])}
+                  items={{ physics: 'First principles', ...engines }}
+                >
+                  {r.solver === 'physics' ? 'First principles' : engines[r.solver]}
+                </Menu>
+                <h3>Optional WebSocket service</h3>
+                <p>
+                  The local solver works offline after loading. Enter a trusted service URL to send setpoints
+                  and receive live results.
+                </p>
+                <input
+                  type="url"
+                  placeholder="ws://localhost:8000/ws"
+                  value={url}
+                  onChange={(e) => set(e.target.value)}
+                />
+                {error && <p className="error">{error}</p>}
+              </>
+            ) : (
+              <p>
+                Custom projects use the local steady-state solver. Equipment inputs and detailed calculations
+                use their labeled SI units.
+              </p>
+            )}
             <div className="row actions">
-              <button
-                onClick={() => {
-                  r.setEndpoint('')
-                  close()
-                }}
-              >
-                Use local solver
-              </button>
+              {live ? (
+                <button
+                  onClick={() => {
+                    r.setEndpoint('')
+                    close()
+                  }}
+                >
+                  Use local solver
+                </button>
+              ) : (
+                <button onClick={close}>Close</button>
+              )}
               <button className="primary" onClick={connect}>
                 Apply
               </button>
@@ -243,22 +298,105 @@ function webGLAvailable() {
     return false
   }
 }
-function App() {
-  const r = useRun()
+type Dialog = 'help' | 'settings' | 'projects' | 'remove' | 'explode' | 'copy'
+const customViews = { Simulator: Box, Streams: ArrowRightLeft, Calculations: Calculator }
+function Session({
+  db,
+  p,
+  webgl,
+  us,
+  change,
+}: {
+  db: Database
+  p: Project
+  webgl: boolean
+  us: boolean
+  change: (b: boolean) => void
+}) {
+  const run = useRun(p.target, p.live)
+  const data = useMemo(() => (p.live ? labelLive(run.data, p) : run.data), [run.data, p])
+  const r = { ...run, data }
   const [view, setView] = useState<View>('Simulator')
-  const [selected, setSelected] = useState<Tag>('C-101')
+  const [selected, setSelected] = useState(p.live ? 'C-101' : (p.units.at(-1)?.id ?? ''))
   const [layer, setLayer] = useState<Layer>('Standard')
   const [inspector, show] = useState(true)
-  const [webgl] = useState(webGLAvailable)
-  const [diagram, flow] = useState(!webgl)
+  const [mode, flow] = useState<'3D' | 'PFD' | 'PID'>(p.live && webgl ? '3D' : 'PFD')
   const [labels, label] = useState(true)
   const [focus, expand] = useState(false)
-  const [dialog, modal] = useState<'settings' | 'help' | null>(null)
-  const [us, change] = useState(false)
+  const [dialog, modal] = useState<Dialog | null>(null)
+  const [library, browse] = useState(!p.units.length)
+  const [edit, editing] = useState<Unit | null>(null)
+  const [warning, warn] = useState('')
+  const [past, remember] = useState<Project[]>([]),
+    [future, ahead] = useState<Project[]>([])
   const cameraAction = useRef<((a: 'in' | 'out' | 'fit') => void) | null>(null)
-  const select = (tag: Tag) => {
-    setSelected(tag)
+  const u = p.units.find((x) => x.id === selected) ?? p.units[0]
+  const results = useMemo(
+    () => (p.live ? liveResults(r.data, r.solver !== 'physics') : runNetwork(p.units)),
+    [p.units, p.live, r.data, r.solver],
+  )
+  const names = useMemo(() => Object.fromEntries(p.units.map((v) => [v.id, v])), [p.units])
+  const diagram = mode !== '3D'
+  const select = (id: string) => {
+    setSelected(id)
     show(true)
+  }
+  function commit(next: Project) {
+    db.save(next)
+    remember((a) => [...a.slice(-39), p])
+    ahead([])
+    warn('')
+  }
+  const update = (unit: Unit) => commit({ ...p, units: p.units.map((v) => (v.id === unit.id ? unit : v)) })
+  const restore = (next: Project) => {
+    db.save({ ...next, target: p.target })
+    if (!next.units.some((v) => v.id === selected)) setSelected(next.units[0]?.id ?? '')
+  }
+  function undo() {
+    if (!past.length) return
+    const prev = past.at(-1)!
+    restore(prev)
+    remember(past.slice(0, -1))
+    ahead([...future, p])
+  }
+  function redo() {
+    if (!future.length) return
+    restore(future.at(-1)!)
+    ahead(future.slice(0, -1))
+    remember([...past, p])
+  }
+  function add(kind: Kind, at?: { x: number; y: number }) {
+    try {
+      const next = appendUnit(openLoop(p), kind, at)
+      if (p.live) db.save(next, true)
+      else {
+        commit(next)
+        select(next.units.at(-1)!.id)
+      }
+      browse(false)
+      flow('PFD')
+      show(true)
+      expand(false)
+    } catch (e) {
+      warn((e as Error).message)
+    }
+  }
+  function remove() {
+    const next = removeUnit(openLoop(p), u.id)
+    if (p.live) db.save(next, true)
+    else {
+      commit(next)
+      setSelected(next.units[0]?.id ?? '')
+      if (!next.units.length) {
+        flow('PFD')
+        browse(true)
+      }
+    }
+    modal(null)
+  }
+  const openLibrary = () => {
+    if (!diagram) flow('PFD')
+    browse(!library)
   }
   const ranges: Record<Layer, string[]> = {
     Standard: [],
@@ -267,28 +405,50 @@ function App() {
     'Flow rate': us ? ['0 klb/h', '882 klb/h'] : ['0 t/h', '400 t/h'],
   }
   useEffect(() => {
+    if (p.live && keys.some((k) => p.target[k] !== r.target[k])) db.save({ ...p, target: r.target })
+  }, [r.target])
+  useEffect(() => {
     function key(e: KeyboardEvent) {
-      if (dialog) return
-      if (e.key === 'Escape') expand(false)
-      if (e.code === 'Space' && !['INPUT', 'BUTTON', 'SELECT'].includes((e.target as HTMLElement)?.tagName)) {
+      if (dialog || edit) return
+      const skip = ['INPUT', 'BUTTON', 'SELECT', 'TEXTAREA'].includes((e.target as HTMLElement)?.tagName)
+      if (e.key === 'Escape') {
+        expand(false)
+        browse(false)
+      }
+      if (!skip && e.code === 'Space' && p.live) {
         e.preventDefault()
-        r.setPaused((p) => !p)
+        r.setPaused((v) => !v)
+      }
+      if (!skip && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
+        e.preventDefault()
+        if (e.shiftKey) redo()
+        else undo()
       }
     }
     window.addEventListener('keydown', key)
     return () => window.removeEventListener('keydown', key)
-  }, [dialog, r.setPaused])
+  })
+  const close = () => modal(null)
   return (
-    <div className={'app' + (focus ? ' focus' : '')}>
+    <div className={'app studio' + (focus ? ' focus' : '')}>
       <header>
         <div className="identity">
           <img src="./flux.svg" width={31} height={31} alt="" />
           <strong>Flux</strong>
           <div className="vline" />
-          <span>Crude distillation</span>
+          <button
+            className="project-btn"
+            aria-label="Projects"
+            title="Projects"
+            onClick={() => modal('projects')}
+          >
+            <FolderOpen size={17} />
+            <span>{p.name}</span>
+            <ChevronDown size={14} />
+          </button>
         </div>
         <nav>
-          {(Object.entries(views) as [View, typeof Box][]).map(([name, Icon]) => (
+          {(Object.entries(p.live ? views : customViews) as [View, typeof Box][]).map(([name, Icon]) => (
             <button key={name} onClick={() => setView(name)} className={view === name ? 'active' : ''}>
               <Icon size={17} />
               {name}
@@ -307,10 +467,16 @@ function App() {
             label="Export"
             cls="export"
             items={{
+              Project: (
+                <>
+                  <FileDown />
+                  Project · JSON
+                </>
+              ),
               Snapshot: (
                 <>
                   <FileJson />
-                  Snapshot · JSON
+                  {p.live ? 'Snapshot' : 'Calculations'} · JSON
                 </>
               ),
               Streams: (
@@ -319,69 +485,135 @@ function App() {
                   Streams · CSV
                 </>
               ),
-              Trends: (
-                <>
-                  <ChartSpline />
-                  Trends · CSV
-                </>
-              ),
+              ...(p.live
+                ? {
+                    Trends: (
+                      <>
+                        <ChartSpline />
+                        Trends · CSV
+                      </>
+                    ),
+                  }
+                : {}),
             }}
-            action={(v) => exportData(r, v)}
+            action={(v) =>
+              v === 'Project'
+                ? downloadProject(p)
+                : p.live
+                  ? exportData(r, v)
+                  : v === 'Streams'
+                    ? exportNetwork(p, results)
+                    : saveFile('flux-calculations.json', JSON.stringify({ project: p, results }, null, 2))
+            }
           >
             <Download size={16} />
             <span>Export</span>
           </Menu>
         </div>
       </header>
+      {(warning || db.warning) && (
+        <button role="alert" className="warn-bar" onClick={() => warn('')}>
+          {warning || db.warning}
+        </button>
+      )}
       <main>
         <div className="workspace">
           {view === 'Simulator' ? (
             <>
-              <div className="canvas">
-                {diagram ? (
-                  <Diagram us={us} select={select} selected={selected} data={r.data} />
+              <div className={'canvas' + (diagram ? ' sheet' : '') + (library ? ' browsing' : '')}>
+                {diagram || !u ? (
+                  <Diagram
+                    p={p}
+                    results={results}
+                    selected={u?.id ?? ''}
+                    select={select}
+                    update={update}
+                    add={add}
+                    pid={mode === 'PID'}
+                    us={us}
+                    library={() => browse(true)}
+                    edit={editing}
+                  />
                 ) : (
                   <Suspense fallback={<span className="loading">Loading plant…</span>}>
-                    <Plant
-                      data={r.data}
-                      selected={selected}
-                      layer={layer}
-                      labels={labels}
-                      speed={r.paused ? 0 : r.speed}
-                      select={select}
-                      cameraAction={cameraAction}
-                    />
+                    {p.live ? (
+                      <Plant
+                        data={r.data}
+                        selected={u.id as Tag}
+                        names={names}
+                        layer={layer}
+                        labels={labels}
+                        speed={r.paused ? 0 : r.speed}
+                        select={select}
+                        cameraAction={cameraAction}
+                      />
+                    ) : (
+                      <Workshop
+                        units={p.units}
+                        webgl={webgl}
+                        selected={u.id}
+                        labels={labels}
+                        pick={select}
+                        actions={cameraAction}
+                      />
+                    )}
                   </Suspense>
                 )}
                 <div className="view-controls">
-                  <div className="switch floating">
+                  <div className="view-start">
+                    <div className="switch floating">
+                      <button
+                        disabled={!webgl || !u}
+                        title={!webgl ? 'WebGL 2 unavailable' : undefined}
+                        className={!diagram ? 'active' : ''}
+                        onClick={() => {
+                          flow('3D')
+                          browse(false)
+                        }}
+                      >
+                        <Box size={16} />
+                        3D View
+                      </button>
+                      <button
+                        title="Process flow diagram"
+                        aria-label="Flowsheet"
+                        className={mode === 'PFD' ? 'active' : ''}
+                        onClick={() => flow('PFD')}
+                      >
+                        <Network size={16} />
+                        <span className="flow-name">Flowsheet</span>PFD
+                      </button>
+                      <button
+                        title="Piping and instrumentation diagram"
+                        className={mode === 'PID' ? 'active' : ''}
+                        onClick={() => flow('PID')}
+                      >
+                        P&amp;ID
+                      </button>
+                    </div>
                     <button
-                      disabled={!webgl}
-                      title={!webgl ? 'WebGL 2 unavailable' : undefined}
-                      className={!diagram ? 'active' : ''}
-                      onClick={() => flow(!webgl)}
+                      className={'add-unit floating' + (library ? ' active' : '')}
+                      onClick={openLibrary}
                     >
-                      <Box size={16} />
-                      3D View
-                    </button>
-                    <button className={diagram ? 'active' : ''} onClick={() => flow(true)}>
-                      <Network size={16} />
-                      Flowsheet
+                      <Plus size={16} />
+                      Add unit
                     </button>
                   </div>
                   <div className="layer-tools">
                     {!diagram && (
                       <>
-                        <Menu
-                          label="Visualization layer"
-                          cls="floating layer"
-                          value={layer}
-                          action={(v) => setLayer(v as Layer)}
-                          items={Object.fromEntries(layers.map((v) => [v, v]))}
-                        >
-                          <Layers3 size={16} />
-                          {layer === 'Standard' ? 'Layers' : layer}
-                        </Menu>
+                        {p.live && (
+                          <Menu
+                            label="Visualization layer"
+                            cls="floating layer"
+                            value={layer}
+                            action={(v) => setLayer(v as Layer)}
+                            items={Object.fromEntries(layers.map((v) => [v, v]))}
+                          >
+                            <Layers3 size={16} />
+                            {layer === 'Standard' ? 'Layers' : layer}
+                          </Menu>
+                        )}
                         <button
                           className={'floating tag-button' + (labels ? ' on' : '')}
                           aria-label="Equipment labels"
@@ -392,6 +624,26 @@ function App() {
                           <TagIcon size={17} />
                         </button>
                       </>
+                    )}
+                    {diagram && (
+                      <div className="history floating">
+                        <button title="Undo" aria-label="Undo" disabled={!past.length} onClick={undo}>
+                          <Undo2 />
+                        </button>
+                        <button title="Redo" aria-label="Redo" disabled={!future.length} onClick={redo}>
+                          <Redo2 />
+                        </button>
+                        {p.live && (
+                          <button
+                            title="Make an editable network"
+                            aria-label="Editable copy"
+                            onClick={() => modal('copy')}
+                          >
+                            <Boxes />
+                            <span>Editable copy</span>
+                          </button>
+                        )}
+                      </div>
                     )}
                     {!inspector && !focus && (
                       <button
@@ -405,6 +657,7 @@ function App() {
                     )}
                   </div>
                 </div>
+                {library && <Library live={p.live} add={add} close={() => browse(false)} />}
                 {!diagram && layer !== 'Standard' && (
                   <div className="legend floating">
                     {ranges[layer][0]}
@@ -412,15 +665,20 @@ function App() {
                     {ranges[layer][1]}
                   </div>
                 )}
-                {(r.solver !== 'physics' || r.endpoint) && (
+                {!diagram && (r.solver !== 'physics' || r.endpoint) && (
                   <button className="engine floating" onClick={() => modal('settings')}>
                     <Activity size={15} />
                     {r.solver !== 'physics' ? engines[r.solver] : ''} {r.endpoint ? r.connection : ''}
                   </button>
                 )}
-                {!webgl && <small className="notice">WebGL 2 unavailable · Flowsheet mode</small>}
-                {!diagram && <Axis />}
-                <Playback r={r} />
+                {!webgl && <small className="notice">WebGL unavailable · Flowsheet mode</small>}
+                {!diagram && p.live && <Axis />}
+                {p.live && <Playback r={r} />}
+                {!p.live && (
+                  <div className="mode-note">
+                    Steady state · {diagram ? 'Drag symbols to move' : 'Drag to orbit'}
+                  </div>
+                )}
                 <div className="cam-tools floating">
                   {!diagram && (
                     <>
@@ -456,27 +714,102 @@ function App() {
                   </button>
                 </div>
               </div>
-              <KPIs r={r} us={us} open={() => setView('Trends')} />
+              {p.live ? (
+                <KPIs r={r} us={us} open={() => setView('Trends')} />
+              ) : (
+                <DesignStats
+                  p={p}
+                  results={results}
+                  us={us}
+                  add={() => {
+                    flow('PFD')
+                    browse(true)
+                  }}
+                  open={() => setView('Calculations')}
+                />
+              )}
             </>
+          ) : p.live ? (
+            <Analysis view={view} r={r} us={us} playback={<Playback r={r} />} project={p} />
           ) : (
-            <Analysis view={view} r={r} us={us} playback={<Playback r={r} />} />
+            <NetworkTable
+              p={p}
+              results={results}
+              us={us}
+              calc={view === 'Calculations'}
+              open={(id) => {
+                select(id)
+                setView('Simulator')
+              }}
+            />
           )}
         </div>
-        {view === 'Simulator' && inspector && !focus && (
+        {view === 'Simulator' && u && inspector && !focus && (
           <Inspector
-            r={r}
+            key={u.id}
+            u={u}
+            p={p}
+            results={results}
+            run={r}
             us={us}
-            id={selected}
             select={select}
             hide={() => show(false)}
             streams={() => setView('Streams')}
+            save={update}
+            edit={() => editing(u)}
+            explode={() => modal('explode')}
+            remove={() => modal('remove')}
           />
         )}
       </main>
-      {dialog && (
-        <Preferences r={r} us={us} change={change} close={() => modal(null)} help={dialog === 'help'} />
+      {(dialog === 'settings' || dialog === 'help') && (
+        <Preferences r={r} us={us} change={change} close={close} help={dialog === 'help'} live={p.live} />
+      )}
+      {dialog === 'projects' && <Projects db={db} close={close} edit={(next) => db.save(next)} />}
+      {edit && <EditUnit unit={edit} close={() => editing(null)} save={update} />}
+      {dialog === 'explode' && u && (
+        <Suspense fallback={<div className="loading floating">Loading assembly…</div>}>
+          <Explode u={u} webgl={webgl} close={close} />
+        </Suspense>
+      )}
+      {dialog === 'remove' && u && (
+        <Modal title={'Remove ' + u.tag + '?'} close={close}>
+          <p>
+            {p.live
+              ? 'This creates a steady-state copy without this unit or the live reflux loop. The original live project stays saved.'
+              : 'This removes the unit and disconnects its lines. Undo is available in the flowsheet.'}
+          </p>
+          <div className="row actions">
+            <button onClick={close}>Cancel</button>
+            <button className="primary danger" onClick={remove}>
+              Remove equipment
+            </button>
+          </div>
+        </Modal>
+      )}
+      {dialog === 'copy' && (
+        <Modal title="Create an editable network" close={close}>
+          <p>
+            The new project uses the current setpoints and four fixed stage temperatures. The condenser and
+            drum handle net product without a reflux loop. The live case and its ML models stay in the
+            original project.
+          </p>
+          <div className="row actions">
+            <button onClick={close}>Cancel</button>
+            <button className="primary" onClick={() => db.save(openLoop(p), true)}>
+              Create copy
+            </button>
+          </div>
+        </Modal>
       )}
     </div>
   )
+}
+function App() {
+  const db = useProjects()
+  const [webgl] = useState(webGLAvailable)
+  const [us, change] = useState(false)
+  if (!db.active) return <span className="loading">Opening projects…</span>
+  return <Session db={db} p={db.active} webgl={webgl} us={us} change={change} key={db.active.id} />
 }
 createRoot(document.getElementById('root')!).render(<App />)

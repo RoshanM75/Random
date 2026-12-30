@@ -70,17 +70,17 @@ export function measure(r: Result, t: number) {
   }
 }
 export type Reading = ReturnType<typeof measure>
-function start() {
-  const data = solve(baseline)
+function start(initial = baseline) {
+  const data = solve(initial)
   const history = Array.from({ length: 90 }, (_, i) => measure(data, i - 89))
   return { elapsed: 0, data, history }
 }
-export function useRun() {
-  const [target, setTarget] = useState({ ...baseline })
+export function useRun(initial = baseline, enabled = true) {
+  const [target, setTarget] = useState({ ...initial })
   const [paused, setPaused] = useState(false),
     [speed, setSpeed] = useState(1)
   const [solver, setSolver] = useState<Solver>('physics')
-  const [run, setRun] = useState(start)
+  const [run, setRun] = useState(() => start(initial))
   const [epoch, setEpoch] = useState(0)
   const [endpoint, setEndpoint] = useState('')
   const [connection, setConnection] = useState('Local')
@@ -165,7 +165,7 @@ export function useRun() {
         socket.onmessage = null
       }
     }
-    if (paused) return
+    if (paused || !enabled) return
     const id = window.setInterval(() => {
       setRun((old) => {
         const dt = 0.5 * speed,
@@ -206,13 +206,21 @@ export function useRun() {
 export type Run = ReturnType<typeof useRun>
 export function saveFile(name: string, content: string) {
   const url = URL.createObjectURL(
-    new Blob([content], { type: name.endsWith('.csv') ? 'text/csv' : 'application/json' }),
+    new Blob([content], {
+      type: name.endsWith('.csv') ? 'text/csv' : name.endsWith('.svg') ? 'image/svg+xml' : 'application/json',
+    }),
   )
   const a = document.createElement('a')
   a.download = name
   a.href = url
   a.click()
   setTimeout(() => URL.revokeObjectURL(url), 2000)
+}
+// Preserve plain text in spreadsheets, including edited service descriptions.
+export function csvCell(v: unknown) {
+  if (typeof v !== 'string') return String(v)
+  const text = /^\s*[=+@-]/.test(v) ? "'" + v : v
+  return /[,"\r\n]/.test(text) ? '"' + text.replaceAll('"', '""') + '"' : text
 }
 export function exportData(r: Run, mode: string) {
   if (mode === 'Snapshot')
@@ -233,6 +241,8 @@ export function exportData(r: Run, mode: string) {
       : r.history
   saveFile(
     'flux-' + mode.toLowerCase() + '.csv',
-    [Object.keys(rows[0]).join(','), ...rows.map((row) => Object.values(row).join(','))].join('\n'),
+    [Object.keys(rows[0]).join(','), ...rows.map((row) => Object.values(row).map(csvCell).join(','))].join(
+      '\n',
+    ),
   )
 }

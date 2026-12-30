@@ -3,10 +3,11 @@ import { Activity, ArrowRight, BrainCircuit, TrendingUp, Download } from 'lucide
 import { type Run, unit, convert, exportData } from './run'
 import { type Key, advance, cuts, solve } from './model/plant'
 import { infer, engines, stats, type Engine } from './model/ml'
-import { streamNames } from './units'
+import { labelLive, type Project } from './studio/projects'
 import { metrics, signal, metricUnits, Spark, Slider, Products, colors } from './controls'
 
 function Streams({ r, us }: { r: Run; us: boolean }) {
+  const services = r.data.streams.map((s) => (s as typeof s & { service: string }).service)
   const [index, set] = useState(0)
   const s = r.data.streams[index]
   return (
@@ -38,7 +39,7 @@ function Streams({ r, us }: { r: Run; us: boolean }) {
                 <td>
                   <button onClick={() => set(i)}>{v.tag}</button>
                 </td>
-                <td>{streamNames[i]}</td>
+                <td>{services[i]}</td>
                 <td>{convert('feed_th', v.mass_flow_kgh / 1000, us).toFixed(2)}</td>
                 <td>{v.molar_flow_kmolh.toFixed(2)}</td>
                 <td>{convert('inlet_c', v.temp_k - 273.15, us).toFixed(2)}</td>
@@ -52,7 +53,7 @@ function Streams({ r, us }: { r: Run; us: boolean }) {
       </div>
       <div className="surface composition">
         <h3>
-          {s.tag} · {streamNames[index]}
+          {s.tag} · {services[index]}
         </h3>
         <p>Mole fractions by synthetic cut · Entropy {s.entropy_kjkmolk.toFixed(2)} kJ/(kmol K)</p>
         <div className="stack">
@@ -119,7 +120,7 @@ function Trends({ r, us }: { r: Run; us: boolean }) {
     </>
   )
 }
-function Lab({ r, us }: { r: Run; us: boolean }) {
+function Lab({ r, us, project }: { r: Run; us: boolean; project: Project }) {
   const [engine, set] = useState<Engine>('pytorch')
   const [test, stage] = useState({ ...r.target })
   const net = stats(engine)
@@ -222,7 +223,7 @@ function Lab({ r, us }: { r: Run; us: boolean }) {
           <Products
             data={predicted}
             us={us}
-            streams={() => exportData({ ...r, data: predicted }, 'Streams')}
+            streams={() => exportData({ ...r, data: labelLive(predicted, project) }, 'Streams')}
           />
           <h3>
             <TrendingUp />
@@ -248,6 +249,7 @@ function Lab({ r, us }: { r: Run; us: boolean }) {
   )
 }
 export function Analysis({
+  project,
   view,
   r,
   us,
@@ -256,6 +258,7 @@ export function Analysis({
   view: string
   r: Run
   us: boolean
+  project: Project
   playback: ReactNode
 }) {
   return (
@@ -270,7 +273,7 @@ export function Analysis({
         ) : view === 'Trends' ? (
           <Trends r={r} us={us} />
         ) : (
-          <Lab r={r} us={us} />
+          <Lab r={r} us={us} project={project} />
         )}
       </div>
     </div>

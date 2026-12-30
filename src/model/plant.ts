@@ -26,14 +26,14 @@ export function advance(state: Settings, target: Settings, dt: number) {
   return next
 }
 export const cuts = ['Naphtha', 'Kerosene', 'Diesel', 'Gas oil', 'Residue']
-const mw = [99, 155, 210, 292, 452]
-const tb = [373.15, 463.15, 533.15, 610.15, 765.15]
-const hv = tb.map((t) => 94 * t)
+export const mw = [99, 155, 210, 292, 452]
+export const tb = [373.15, 463.15, 533.15, 610.15, 765.15]
+export const hv = tb.map((t) => 94 * t)
 const assay = [0.22, 0.14, 0.22, 0.16, 0.26]
-const R = 8.314462618
-const sum = (a: number[]) => a.reduce((s, x) => s + x, 0)
-const dot = (a: number[], b: number[]) => sum(a.map((v, i) => v * b[i]))
-function stream(
+export const R = 8.314462618
+export const sum = (a: number[]) => a.reduce((s, x) => s + x, 0)
+export const dot = (a: number[], b: number[]) => sum(a.map((v, i) => v * b[i]))
+export function stream(
   tag: string,
   temp_k: number,
   pressure_bar: number,
@@ -78,7 +78,7 @@ function stream(
   }
 }
 export type Stream = ReturnType<typeof stream>
-function fraction(n: number[], K: number[]) {
+export function fraction(n: number[], K: number[]) {
   const residual = (b: number) => sum(n.map((v, i) => (v * (K[i] - 1)) / (1 - b + b * K[i])))
   if (residual(0) <= 0) return 0
   if (residual(1) >= 0) return 1
@@ -91,7 +91,7 @@ function fraction(n: number[], K: number[]) {
   }
   return (lo + hi) / 2
 }
-function balance(ins: Stream[], outs: Stream[]) {
+export function balance(ins: Stream[], outs: Stream[]) {
   for (let i = 0; i < mw.length; i++) {
     const part = (s: Stream) => s.mole_fractions[i] * s.molar_flow_kmolh
     if (!(Math.abs(sum(ins.map(part)) - sum(outs.map(part))) < 1e-7)) throw Error('Component imbalance')

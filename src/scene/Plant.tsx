@@ -6,7 +6,6 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js'
 import { buildPlant, type Layer } from './factory'
 import { type Tag, equipment, tags } from '../units'
 import type { Result } from '../model/plant'
-import { Diagram } from './Diagram'
 
 type CameraAction = 'in' | 'out' | 'fit'
 type Props = {
@@ -16,6 +15,7 @@ type Props = {
   labels: boolean
   data: Result
   speed: number
+  names?: Record<string, { tag: string; name: string }>
   cameraAction: React.MutableRefObject<((a: CameraAction) => void) | null>
 }
 // Anchor on the physical shell, then offset labels in screen space.
@@ -274,8 +274,7 @@ export default function Plant(props: Props) {
   const markers = useRef<HTMLDivElement>(null)
   const fallback = (
     <>
-      <Diagram {...props} />
-      <small className="notice">WebGL unavailable · Showing flowsheet</small>
+      <small className="notice">3D unavailable · Select Flowsheet</small>
     </>
   )
   return (
@@ -298,8 +297,8 @@ export default function Plant(props: Props) {
         {tags.map((id) => (
           <div data-id={id} key={id} className={'marker ' + (id === props.selected ? 'chosen' : '')}>
             <i />
-            <button title={equipment[id].name} onClick={() => props.select(id)}>
-              {id}
+            <button title={props.names?.[id]?.name ?? equipment[id].name} onClick={() => props.select(id)}>
+              {props.names?.[id]?.tag ?? id}
             </button>
           </div>
         ))}

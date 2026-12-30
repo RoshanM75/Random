@@ -1,8 +1,8 @@
-# Flux · Crude distillation simulator
+# Flux · Process simulator and flowsheet editor
 
 [Open the simulator on GitHub Pages](https://roshanm75.github.io/Random/)
 
-Explore an atmospheric crude distillation unit in a browser. The static site includes both trained networks, all geometry and the property model. A Python server is optional. This is an educational model with synthetic oil cuts. It has no plant validation and must not be used for design, safety decisions or operation.
+Build a custom process or explore a live atmospheric crude distillation unit in a browser. The static site includes both trained networks, all geometry and the property model. A Python server is optional. This is an educational model with synthetic oil cuts. It has no plant validation and must not be used for design, safety decisions or operation.
 
 ## Try a comparison
 
@@ -11,7 +11,28 @@ Explore an atmospheric crude distillation unit in a browser. The static site inc
 3. Open **Streams** for calculated phase and composition data. **Trends** shows synthetic sensor readings, including baseline samples before time zero. Exports keep explicit engineering units.
 4. In **ML Lab**, stage a change without disturbing the current run. Compare the neural and physical recovery, try a temperature sweep or inject a sensor drift. Applying the settings resumes the simulation. The active engine changes separately.
 
-The 3D case has six selectable pieces of equipment. Other unit operations are available from Python and the flowsheet API. The browser does not include a general flowsheet editor.
+## Build and save a process
+
+1. Select the **folder and project name** in the header, then **New project**. Start with an empty sheet or one of nine examples. The project list also supports search, rename, notes, duplicate, delete and file import.
+2. For a short exercise, start with **Flash separation**. Choose the tank and switch its feed assay from Medium crude to Heavy crude. Select the flash drum and open **Calculations** to compare vapor production. Expand the input, stage and outlet rows to see phase properties, mole fractions and K values.
+3. Use **Add unit** to search or filter 28 equipment types. Drag a card onto the sheet or select it to add. Drag a symbol to reposition it. Click a green outlet, then a blue inlet, or select a source in **Controls**. Click a stream to inspect or disconnect it. Use the trash icon to remove equipment. Undo and redo retain the last 40 equipment changes in the current session.
+4. Change **Operating dataset** where available, move a slider or type a value and press Enter. The catalog includes 80 synthetic configurations across 28 types and six synthetic feed assays. A custom feed needs five mass percentages totaling 100%. The solver flags missing feeds, incompatible phases and inconsistent pressure or temperature settings. It recalculates downstream results after edits.
+5. **Edit data** changes equipment tags, names, notes, stream identifiers, service descriptions and line specifications. Stable internal IDs preserve connections. **Explode** opens a separate assembly for the selected unit. Drag to rotate, slide between assembled and separated parts, or select a part to highlight it. The original schematic models share 16 equipment families. A vector renderer supports exploded views without WebGL.
+6. Export **Project · JSON** to back up a case. Drop the file into **Projects** to create a separate copy. Export the stream table as CSV or the custom project calculations as JSON.
+
+Autosave uses IndexedDB in the current browser profile on the current site. Clearing site data removes local cases. Export before changing devices, clearing storage or leaving private browsing. The project file contains setpoints, equipment, lines and drawing positions. It omits live time histories, WebSocket addresses and remote credentials. There is no cloud database or account sync.
+
+### Two calculation modes
+
+The **live CDU** keeps its integrated six-unit reflux circuit and trained model domain. Adding or removing equipment there creates a new **steady-state** design with the stage temperatures calculated from the current target settings. Use **Editable copy** on the flowsheet to do this explicitly. The original stays saved. In the copy the condenser and product drum process the net overhead, with the return line removed. Condenser and column duties therefore differ from the circulating case.
+
+Custom projects use the browser solver in `src/studio/solver.ts`. Up to 100 units can be connected in an acyclic network. Each outlet can feed one inlet. Add a splitter to branch a line. A feed tank sets a boundary condition and a surge drum passes the stream through unchanged. Unconnected outlets count as terminal products. In the editor a heater or cooler discharges a combined stream with its two-phase enthalpy and vapor fraction. Add a separator to obtain two physical lines. The live stream report retains separate L and V rows for the furnace line. The optional Python graph API has its own node schema and separate phase outlets. It does not read project files.
+
+### Read a drawing
+
+- **PFD** shows major equipment, material flow arrows, stream identifiers and flow values. **P&ID** adds indicative line classes, isolation valves, instrument tags, control signals and utility connections. The drawing comes from the same port connections as the balances. A crossing without a junction does not mix streams.
+- Drag the background to pan, scroll to zoom about the pointer, double-click a symbol to focus, or use the drawing toolbar. **Download drawing** exports the full sheet as SVG with a process stream table or line list. The line list retains full identifiers, endpoints, services and piping specifications. Review automatic routing after moving units, especially on crowded sheets.
+- The original symbols and labels follow common conventions described by [ISO 10628-1](https://www.iso.org/standard/51840.html), [ISO 10628-2](https://www.iso.org/standard/51841.html) and [ISA-5.1](https://www.isa.org/standard/isa-5-1). These are educational diagrams. Instrument loops, sizes and line classes are illustrative. There is no standards certification, plant-specific symbol library, safeguarding analysis or design validation. Do not use these drawings for construction or operation.
 
 ## Run and check the site
 
@@ -33,7 +54,7 @@ python -m playwright install chromium
 python tests/browser.py
 ```
 
-Set `CHROMIUM_PATH` to use an existing Chromium binary. Tests exercise the `/Random/` path with and without WebGL, stream downloads, playback, equipment and engine selection, the drift indicator and responsive widths.
+Set `CHROMIUM_PATH` to use an existing Chromium binary. Tests exercise the `/Random/` path with and without WebGL, stream downloads, playback, equipment and engine selection, the drift indicator and responsive widths. They also exercise drag and drop, saved cases, stream connections, metadata, drawings, project backup and restore, and both assembly renderers.
 
 ## GitHub Pages
 

@@ -43,7 +43,7 @@ def run(browser, url, webgl):
     btn("Pause").click()
     assert page.locator(".status").inner_text() == "Paused"
     btn("Select equipment").click()
-    page.locator(".select-unit .choices button").first.click()
+    page.locator(".select-unit .choices button").filter(has_text="C-101").click()
     btn("Operating preset").click()
     btn("High throughput").click()
     assert page.locator("#feed_th").input_value() == "360"
@@ -82,12 +82,157 @@ def run(browser, url, webgl):
         page.set_viewport_size({"width": w, "height": 840})
         page.wait_for_timeout(120)
         assert page.evaluate("document.documentElement.scrollWidth<=innerWidth"), w
+    studio(page, webgl)
     assert not errors, errors
     print(
         "Controls, streams, export, presets, units, trends, ML, responsive layout OK",
         flush=True,
     )
     page.close()
+
+
+def studio(page, webgl):
+    """Exercise the same static build, with and without accelerated rendering."""
+    page.set_viewport_size({"width": 1340, "height": 840})
+    page.set_default_timeout(12000)
+
+    def click(label):
+        page.get_by_role("button", name=label, exact=True).first.click()
+
+    def inspect_assembly():
+        click("Explode")
+        screen = page.locator(".part-canvas .workshop")
+        screen.locator("canvas" if webgl else "svg").wait_for()
+        page.locator(".components button").last.click()
+        assert page.locator(".components button.active").count() == 1
+        click("Assemble")
+        assert page.get_by_label("Part separation").input_value() == "0"
+        page.locator(".part-slider button").nth(1).click()
+        assert page.get_by_label("Part separation").input_value() == "100"
+        click("Close")
+
+    click("Flowsheet")
+    click("Edit data")
+    page.get_by_label("Equipment name").fill("Training tower")
+    page.get_by_label("tag 2", exact=True).fill("CUT-2")
+    page.get_by_label("service 2", exact=True).fill("Middle, light")
+    click("Save data")
+    click("Streams")
+    assert "CUT-2" in page.locator("tbody tr").nth(5).inner_text()
+    with page.expect_download() as download:
+        click("CSV")
+    assert '"Middle, light"' in download.value.path().read_text()
+    click("Simulator")
+    inspect_assembly()
+    click("Editable copy")
+    click("Create copy")
+    page.locator(".network-stats .ok").wait_for()
+    assert "Design" in page.locator(".project-btn").inner_text()
+    assert "Training tower" in page.locator(".diagram").text_content()
+    click("Projects")
+    click("New project")
+    page.get_by_label("Project name").fill("Pump study")
+    click("Create project")
+    page.locator(".library-items button").first.wait_for()
+    assert page.locator(".library-items button").count() == 28
+    page.locator(".library-items button").filter(has_text="Feed tank").first.drag_to(
+        page.locator(".drawing"), target_position={"x": 500, "y": 330}
+    )
+    page.locator(".diagram").wait_for()
+    page.get_by_label("Feed assay", exact=True).select_option("Heavy crude")
+    page.get_by_label("Mass flow", exact=True).fill("72")
+    page.get_by_label("Mass flow", exact=True).press("Enter")
+    click("Add unit")
+    page.get_by_placeholder("Search equipment").fill("centrifugal")
+    page.locator(".library-items button").first.click()
+    assert "unresolved" in page.locator(".network-stats").inner_text()
+    click("Connect from S-01")
+    click("Connect to P-101 Inlet")
+    page.locator(".network-stats .ok").wait_for()
+    page.get_by_label("Operating dataset").select_option("High efficiency")
+    assert page.get_by_label("Efficiency", exact=True).input_value() == "88"
+    click("Edit data")
+    page.get_by_label("Equipment tag").fill("P-301")
+    page.get_by_label("Equipment name").fill("Charge pump")
+    page.get_by_label("Notes").fill("Pump efficiency comparison")
+    click("Save data")
+    click("Details")
+    assert "efficiency comparison" in page.locator(".unit-note").inner_text()
+    page.locator(".panel-tabs button").last.click()
+    assert "Shaft power" in page.locator(".calculation").inner_text()
+    click("P&ID")
+    with page.expect_download() as download:
+        click("Download drawing")
+    drawing = download.value.path().read_text()
+    from xml.etree import ElementTree
+
+    assert ElementTree.fromstring(drawing).tag.endswith("svg")
+    assert all(
+        text in drawing
+        for text in (
+            "P-301",
+            "PT",
+            "PIPING",
+            "direction",
+            "LINE LIST",
+            "Piping specification",
+        )
+    )
+    assert "data-editor" not in drawing
+    click("Focus selected unit")
+    click("Fit view")
+    click("Inspect S-01")
+    click("Disconnect")
+    assert "unresolved" in page.locator(".network-stats").inner_text()
+    click("Undo")
+    page.locator(".network-stats .ok").wait_for()
+    click("Redo")
+    click("Controls")
+    page.get_by_label("Inlet source").select_option("TK-101/0")
+    page.locator(".network-stats .ok").wait_for()
+    inspect_assembly()
+    if webgl:
+        click("3D View")
+        page.locator(".skid-label").first.wait_for()
+        assert page.locator(".skid-label").count() == 2
+        click("Flowsheet")
+    page.reload(wait_until="networkidle")
+    page.locator(".network-stats .ok").wait_for()
+    assert "Pump study" in page.locator(".project-btn").inner_text()
+    assert "Charge pump" in page.locator(".select-unit").inner_text()
+    assert "72.00" in page.locator(".network-stats").inner_text()
+    click("Projects")
+    with page.expect_download() as download:
+        click("Export Pump study")
+    text = download.value.path().read_text()
+    assert "Pump efficiency comparison" in text
+    assert '"efficiency": 88' in text
+    click("Duplicate Pump study")
+    click("Projects")
+    click("Delete Pump study · Copy")
+    click("Delete project")
+    click("Projects")
+    page.locator(".project-modal input[type=file]").set_input_files(
+        {
+            "name": "Case.flux.json",
+            "mimeType": "application/json",
+            "buffer": text.encode(),
+        }
+    )
+    page.locator(".project-modal").wait_for(state="detached")
+    click("Remove unit")
+    click("Remove equipment")
+    assert "1 unit" in page.locator(".network-stats").inner_text()
+    click("Undo")
+    assert "2 units" in page.locator(".network-stats").inner_text()
+    click("Projects")
+    assert page.locator(".project-name").filter(has_text="Pump study").count() == 2
+    page.locator(".project-name").filter(has_text="Live CDU").first.click()
+    assert "Training tower" in page.locator(".select-unit").inner_text()
+    print(
+        "Projects, drawing, data editing, connections, balances and assemblies OK",
+        flush=True,
+    )
 
 
 if __name__ == "__main__":
